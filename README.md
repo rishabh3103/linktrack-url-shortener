@@ -1,0 +1,145 @@
+# LinkTrack — URL Shortener & Analytics Platform
+
+LinkTrack is a full-stack URL Shortener, QR Code Generator, and Click Analytics Platform built with **Java 21**, **Spring Boot 4.2**, **Spring Security + JWT**, **MySQL**, **Redis** (optional/production mode), and **React + Vite + Recharts**.
+
+---
+
+## Architecture Overview
+
+```
+LINK-TRACK/
+├── LINK-BACKEND/linktrack/       # Spring Boot 4.2 REST API & Redirect Engine
+│   └── src/main/java/com/linktrack/linktrack/
+│       ├── config/               # AppProperties, SecurityConfig (JWT + CORS + Headers)
+│       ├── controller/           # AuthController, UrlController, RedirectController, DashboardController
+│       ├── dto/                  # Request/Response DTOs & ApiResponse/ErrorResponse envelopes
+│       ├── entity/               # User, Url, ClickAnalytics, Role
+│       ├── exception/            # Domain exceptions & @RestControllerAdvice handler
+│       ├── repository/           # Spring Data JPA repositories & analytics aggregations
+│       ├── security/             # JwtService, JwtAuthenticationFilter, RateLimiter, TokenRevocation
+│       └── service/              # AuthService, UrlService, AnalyticsService, QrCodeService, Cache, Scheduler
+├── LINK-FRONTEND/                # React 19 + Vite SaaS Dashboard
+│   └── src/
+│       ├── components/           # Reusable UI, forms, tables, modals, Recharts visualizations
+│       ├── context/              # AuthContext, ToastContext
+│       ├── hooks/                # useAuth, useToast, useDebounce
+│       ├── pages/                # Public & authenticated SaaS pages
+│       ├── services/             # Centralized Axios client & API modules
+│       ├── styles/               # CSS design tokens & global responsive layout
+│       └── utils/                # Validation, formatting, error extraction
+└── docker-compose.yml            # Optional MySQL + Redis services
+```
+
+---
+
+## Core Features
+
+- **Authentication & Security:** Registration, login, logout (token revocation), change password, BCrypt password hashing (cost 12), stateless JWT authentication, ownership validation, URL scheme validation (blocks `javascript:`, `data:`, `vbscript:`, `file:`), and rate limiting on auth and URL creation.
+- **URL Shortening & Lifecycle:** Collision-safe Base62 (`SecureRandom`) code generation, validated custom aliases, activation/deactivation toggles, expiration timestamps, scheduled automatic expiration (`LinkExpirationScheduler`), and soft deletion that preserves historical analytics.
+- **Click Analytics:** Records click timestamp, referrer host, browser, OS, device type, trusted proxy country header (when available, never fabricated), and salted SHA-256 IP hash (approximate unique visitors without storing or exposing raw IPs). Supports `7d`, `30d`, `90d`, and `all` date filters with daily/monthly Recharts visualizations.
+- **QR Code Generation:** Server-side ZXing PNG generation (`GET /api/urls/{id}/qr`) with preview and one-click PNG download.
+- **Redis Scaling Mode:** Set `REDIS_ENABLED=true` to switch short-code redirect caching, rate limiting, and JWT logout revocation from in-memory stores to Redis automatically.
+
+---
+
+## Security & Token Storage Trade-offs
+
+LinkTrack uses **Authorization Bearer JWT tokens** stored in `localStorage` on the frontend and verified statelessly on the backend:
+- **Advantages:** Simple cross-origin API integration (`localhost:5173` → `localhost:8080`), no CSRF token synchronization required because browsers do not attach `localStorage` tokens automatically to cross-site requests, and clean support for mobile/API clients.
+- **Trade-offs:** Any JavaScript executing in the origin can read `localStorage`, making strict XSS prevention (React escaping, `http`/`https`-only URL validation, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`) essential. For higher-security deployments, tokens can be moved to `HttpOnly; Secure; SameSite=Lax` cookies alongside CSRF protection.
+
+---
+
+## Database Schema (`linktrack_db`)
+
+- `users`: `id`, `name`, `email` (`uk_users_email`), `password` (BCrypt), `role`, `created_at`, `updated_at`
+- `urls`: `id`, `user_id` (`fk_urls_user`), `original_url`, `short_code` (`uk_urls_short_code`), `custom_alias` (`uk_urls_custom_alias`), `title`, `description`, `total_clicks`, `is_active`, `is_deleted`, `expires_at`, `deleted_at`, `created_at`, `updated_at`
+- `click_analytics`: `id`, `url_id` (`fk_click_analytics_url`), `clicked_at`, `referrer`, `browser`, `operating_system`, `device_type`, `country`, `anonymized_ip_hash`
+
+---
+
+## Local Setup & Running
+
+### 1. Database Setup
+Ensure MySQL is running and `linktrack_db` exists:
+```sql
+CREATE DATABASE IF NOT EXISTS linktrack_db;
+```
+
+### 2. Backend (`LINK-BACKEND/linktrack`)
+Copy [application-example.properties](LINK-BACKEND/linktrack/src/main/resources/application-example.properties) or export environment variables (never commit secrets):
+```bash
+export DB_URL=jdbc:mysql://localhost:3306/linktrack_db
+export DB_USERNAME=root
+export DB_PASSWORD=""
+export JWT_SECRET="$(openssl rand -base64 48)"
+export IP_HASH_SALT="$(openssl rand -hex 32)"
+
+cd LINK-BACKEND/linktrack
+./mvnw spring-boot:run
+```
+Optional Redis mode:
+```bash
+docker compose up -d redis
+export REDIS_ENABLED=true
+```
+
+### 3. Frontend (`LINK-FRONTEND`)
+```bash
+cd LINK-FRONTEND
+cp .env.example .env
+npm install
+npm run dev
+```
+Open `http://localhost:5173`.
+
+---
+
+## REST API Reference
+
+### Authentication
+- `POST /api/auth/register` — Create account & receive JWT
+- `POST /api/auth/login` — Authenticate & receive JWT
+- `GET /api/auth/me` — Current user profile
+- `POST /api/auth/logout` — Revoke current JWT
+- `POST /api/auth/change-password` — Update password
+
+### URL Management (Authenticated)
+- `POST /api/urls` — Create short URL or custom alias
+- `GET /api/urls?search=&status=ALL&sortBy=createdAt&sortDir=desc&page=0&size=10` — Paginated listing
+- `GET /api/urls/{id}` — URL details
+- `PUT /api/urls/{id}` — Update URL metadata
+- `PATCH /api/urls/{id}/status` — Activate / deactivate URL
+- `DELETE /api/urls/{id}` — Soft-delete URL (preserves analytics)
+- `GET /api/urls/{id}/analytics?range=30d` — Per-URL analytics
+- `GET /api/urls/{id}/qr?size=300&download=false` — PNG QR code
+
+### Dashboard (Authenticated)
+- `GET /api/dashboard/summary`
+- `GET /api/dashboard/clicks?range=30d&granularity=daily`
+- `GET /api/dashboard/top-links?limit=5`
+- `GET /api/dashboard/referrers?range=30d`
+- `GET /api/dashboard/devices?range=30d`
+- `GET /api/dashboard/browsers?range=30d`
+- `GET /api/dashboard/countries?range=30d`
+
+### Public Redirection
+- `GET /{shortCode}` — Redirects (`302 Found`) if active and not expired/deleted, and records click analytics
+
+---
+
+## Testing
+
+### Backend (isolated H2 MySQL-mode test profile — does not modify `linktrack_db`)
+```bash
+cd LINK-BACKEND/linktrack
+./mvnw test
+```
+
+### Frontend
+```bash
+cd LINK-FRONTEND
+npm run lint
+npm test
+npm run build
+```
