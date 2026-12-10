@@ -34,7 +34,8 @@ LINK-TRACK/
 
 ## Core Features
 
-- **Authentication & Security:** Registration, login, logout (token revocation), change password, BCrypt password hashing (cost 12), stateless JWT authentication, ownership validation, URL scheme validation (blocks `javascript:`, `data:`, `vbscript:`, `file:`), and rate limiting on auth and URL creation.
+- **Authentication & Security:** Registration (with BCrypt timing equalization and generic duplicate handling), login (per-IP and per-email rate limiting), logout (token revocation), password change (rate-limited, increments `tokenVersion` to invalidate all active sessions), BCrypt password hashing (cost 12), stateless JWT authentication, ownership validation, URL scheme & self-domain validation, optional Google Safe Browsing lookup (`GOOGLE_SAFE_BROWSING_API_KEY`), admin takedown endpoint (`PATCH /api/admin/urls/{id}/takedown`), and redirect rate limiting.
+  - *Note on registration anti-enumeration:* Without an email/SMTP verification step, immediate-login registration APIs cannot hide account existence across every edge case. Production deployments requiring strict anti-enumeration should add an SMTP verification flow returning `202 Accepted` for all emails.
 - **URL Shortening & Lifecycle:** Collision-safe Base62 (`SecureRandom`) code generation, validated custom aliases, activation/deactivation toggles, expiration timestamps, scheduled automatic expiration (`LinkExpirationScheduler`), and soft deletion that preserves historical analytics.
 - **Click Analytics:** Records click timestamp, referrer host, browser, OS, device type, trusted proxy country header (when available, never fabricated), and salted SHA-256 IP hash (approximate unique visitors without storing or exposing raw IPs). Supports `7d`, `30d`, `90d`, and `all` date filters with daily/monthly Recharts visualizations.
 - **QR Code Generation:** Server-side ZXing PNG generation (`GET /api/urls/{id}/qr`) with preview and one-click PNG download.
@@ -79,8 +80,10 @@ export IP_HASH_SALT="$(openssl rand -hex 32)"
 cd LINK-BACKEND/linktrack
 ./mvnw spring-boot:run
 ```
-Optional Redis mode:
+Optional Redis mode (requires `MYSQL_ROOT_PASSWORD` and `REDIS_PASSWORD`):
 ```bash
+export MYSQL_ROOT_PASSWORD="$(openssl rand -base64 24)"
+export REDIS_PASSWORD="$(openssl rand -base64 24)"
 docker compose up -d redis
 export REDIS_ENABLED=true
 ```

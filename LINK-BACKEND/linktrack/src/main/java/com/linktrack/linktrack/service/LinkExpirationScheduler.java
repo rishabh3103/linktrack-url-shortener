@@ -6,6 +6,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.List;
@@ -30,7 +32,16 @@ public class LinkExpirationScheduler {
             return 0;
         }
         int updated = urlRepository.deactivateExpiredUrls(now);
-        expiredCodes.forEach(shortUrlCacheService::evict);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    expiredCodes.forEach(shortUrlCacheService::evict);
+                }
+            });
+        } else {
+            expiredCodes.forEach(shortUrlCacheService::evict);
+        }
         if (updated > 0) {
             log.info("Deactivated {} expired short URL(s)", updated);
         }

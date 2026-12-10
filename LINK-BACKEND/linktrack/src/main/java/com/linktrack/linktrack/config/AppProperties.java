@@ -35,12 +35,14 @@ public class AppProperties {
         private String secret = "";
         private long expirationMs = 86_400_000L;
         private long idleTimeoutMs = 900_000L;
+        private boolean invalidateOnRestart = true;
     }
 
     @Getter
     @Setter
     public static class Security {
         private String ipHashSalt = "";
+        private boolean trustProxyGeoHeaders = false;
     }
 
     @Getter
@@ -48,9 +50,24 @@ public class AppProperties {
     public static class RateLimit {
         private int authMaxRequests = 20;
         private int authWindowSeconds = 60;
+        private int loginEmailMaxRequests = 10;
+        private int loginEmailWindowSeconds = 600;
+        private int changePasswordMaxRequests = 5;
+        private int changePasswordWindowSeconds = 600;
         private int urlCreateMaxRequests = 30;
         private int urlCreateWindowSeconds = 60;
+        private int redirectMaxRequests = 120;
+        private int redirectWindowSeconds = 60;
     }
+
+    @Getter
+    @Setter
+    public static class SafeBrowsing {
+        private String apiKey = "";
+        private long timeoutMs = 2500L;
+    }
+
+    private SafeBrowsing safeBrowsing = new SafeBrowsing();
 
     @Getter
     @Setter

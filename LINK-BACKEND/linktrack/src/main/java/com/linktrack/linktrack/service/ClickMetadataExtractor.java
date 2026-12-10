@@ -1,6 +1,7 @@
 package com.linktrack.linktrack.service;
 
 import com.linktrack.linktrack.config.AppProperties;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -11,15 +12,31 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Set;
 
 /**
- * Extracts privacy-safe analytics metadata without persisting raw IP addresses or fabricating geolocation.
+ * Extracts privacy-safe analytics metadata without persisting raw IP addresses or trusting unverified headers.
  */
 @Component
 @RequiredArgsConstructor
 public class ClickMetadataExtractor {
 
+    private static final int MIN_SALT_LENGTH = 16;
+    private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
+
     private final AppProperties appProperties;
+    private String validatedSalt;
+
+    @PostConstruct
+    void init() {
+        String salt = appProperties.getSecurity().getIpHashSalt();
+        if (salt == null || salt.isBlank() || salt.trim().length() < MIN_SALT_LENGTH) {
+            throw new IllegalStateException(
+                    "IP_HASH_SALT must be configured with at least " + MIN_SALT_LENGTH + " characters"
+            );
+        }
+        this.validatedSalt = salt.trim();
+    }
 
     /**
      * Produces a salted SHA-256 hash of the visitor IP address for approximate unique visitor counting.
@@ -28,8 +45,7 @@ public class ClickMetadataExtractor {
         if (clientIp == null || clientIp.isBlank() || "unknown".equalsIgnoreCase(clientIp)) {
             return null;
         }
-        String salt = appProperties.getSecurity().getIpHashSalt();
-        String input = (salt != null ? salt : "") + ":" + clientIp.trim();
+        String input = validatedSalt + ":" + clientIp.trim();
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
@@ -64,21 +80,20 @@ public class ClickMetadataExtractor {
     }
 
     /**
-     * Reads country code only when supplied by a trusted upstream edge proxy header.
-     * Returns null when reliable geolocation is unavailable (never fabricates countries).
+     * Reads a 2-letter ISO 3166-1 country code only when proxy geolocation header trust is explicitly enabled.
      */
     public String extractTrustedCountry(String countryHeader) {
+        if (!appProperties.getSecurity().isTrustProxyGeoHeaders()) {
+            return null;
+        }
         if (countryHeader == null || countryHeader.isBlank()) {
             return null;
         }
         String cleaned = countryHeader.trim().toUpperCase(Locale.ROOT);
-        if ("XX".equals(cleaned) || "UNKNOWN".equals(cleaned) || "T1".equals(cleaned)) {
+        if (!ISO_COUNTRIES.contains(cleaned)) {
             return null;
         }
-        if (cleaned.matches("^[A-Z]{2}$") || cleaned.matches("^[A-Za-z ]{2,60}$")) {
-            return truncate(cleaned, 100);
-        }
-        return null;
+        return cleaned;
     }
 
     private String truncate(String value, int maxLength) {

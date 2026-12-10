@@ -89,11 +89,12 @@ class AuthIntegrationTest {
         assertThat(saved.getPassword()).startsWith("$2");
         assertThat(saved.getPassword()).isNotEqualTo("StrongPass123!");
 
-        // Duplicate registration returns 409
+        // Duplicate registration returns generic 400 without confirming account existence
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(register)))
-                .andExpect(status().isConflict());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Unable to complete registration. Please check your details or sign in."));
 
         // Login with valid credentials
         LoginRequest login = new LoginRequest("jane@example.com", "StrongPass123!");
@@ -106,6 +107,15 @@ class AuthIntegrationTest {
 
         JsonNode loginJson = objectMapper.readTree(loginResult.getResponse().getContentAsString());
         String token = loginJson.path("data").path("accessToken").asString();
+
+        // Second active session (simulates stolen/other-device token)
+        MvcResult secondLoginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(login)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String otherSessionToken = objectMapper.readTree(secondLoginResult.getResponse().getContentAsString())
+                .path("data").path("accessToken").asString();
 
         // /me without token -> 401
         mockMvc.perform(get("/api/auth/me"))
@@ -124,7 +134,7 @@ class AuthIntegrationTest {
                 .andExpect(jsonPath("$.data.email").value("jane@example.com"))
                 .andExpect(jsonPath("$.data.name").value("Jane Doe"));
 
-        // Change password
+        // Change password invalidates all existing sessions via tokenVersion increment
         ChangePasswordRequest changeReq = new ChangePasswordRequest("StrongPass123!", "NewerStrongPass456!");
         mockMvc.perform(post("/api/auth/change-password")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
@@ -132,19 +142,33 @@ class AuthIntegrationTest {
                         .content(objectMapper.writeValueAsString(changeReq)))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherSessionToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Session has been invalidated. Please sign in again."));
+
         // Old password rejected
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(login)))
                 .andExpect(status().isUnauthorized());
 
-        // Logout revokes token
+        // Re-login with new password and verify logout revokes token
+        LoginRequest newLogin = new LoginRequest("jane@example.com", "NewerStrongPass456!");
+        MvcResult newLoginResult = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(newLogin)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String freshToken = objectMapper.readTree(newLoginResult.getResponse().getContentAsString())
+                .path("data").path("accessToken").asString();
+
         mockMvc.perform(post("/api/auth/logout")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + freshToken))
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/auth/me")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + freshToken))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.message").value("Session token has been logged out"));
     }

@@ -55,8 +55,8 @@ public class RedisSessionActivityService implements SessionActivityService {
             }
             return false;
         } catch (Exception ex) {
-            log.warn("Redis session activity check failed for jti={}: {}", tokenId, ex.getMessage());
-            return true;
+            log.error("Redis session activity check failed (failing closed) for jti={}: {}", tokenId, ex.getMessage());
+            return false;
         }
     }
 

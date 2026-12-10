@@ -9,7 +9,6 @@ import com.linktrack.linktrack.dto.auth.UserProfileResponse;
 import com.linktrack.linktrack.entity.Role;
 import com.linktrack.linktrack.entity.User;
 import com.linktrack.linktrack.exception.BadRequestException;
-import com.linktrack.linktrack.exception.DuplicateResourceException;
 import com.linktrack.linktrack.exception.ResourceNotFoundException;
 import com.linktrack.linktrack.repository.UserRepository;
 import com.linktrack.linktrack.security.JwtService;
@@ -58,7 +57,9 @@ public class AuthService {
 
         String normalizedEmail = normalizeEmail(request.getEmail());
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
-            throw new DuplicateResourceException("An account with this email already exists");
+            // Equalize BCrypt work time and avoid explicit account-existence confirmation.
+            passwordEncoder.encode(request.getPassword());
+            throw new BadRequestException("Unable to complete registration. Please check your details or sign in.");
         }
 
         User user = User.builder()
@@ -85,6 +86,13 @@ public class AuthService {
         );
 
         String normalizedEmail = normalizeEmail(request.getEmail());
+        rateLimiterService.checkRateLimit(
+                "auth:login:email",
+                normalizedEmail,
+                appProperties.getRateLimit().getLoginEmailMaxRequests(),
+                appProperties.getRateLimit().getLoginEmailWindowSeconds()
+        );
+
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(normalizedEmail, request.getPassword())
         );
@@ -123,6 +131,13 @@ public class AuthService {
 
     @Transactional
     public void changePassword(UserPrincipal principal, ChangePasswordRequest request) {
+        rateLimiterService.checkRateLimit(
+                "auth:change-password",
+                "user:" + principal.getId(),
+                appProperties.getRateLimit().getChangePasswordMaxRequests(),
+                appProperties.getRateLimit().getChangePasswordWindowSeconds()
+        );
+
         User user = userRepository.findById(principal.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("User account not found"));
 
@@ -134,8 +149,9 @@ public class AuthService {
         }
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
+        user.setTokenVersion(user.getTokenVersion() + 1);
         userRepository.save(user);
-        log.info("Password updated for user id={}", user.getId());
+        log.info("Password updated and active sessions revoked for user id={}", user.getId());
     }
 
     private AuthResponse buildAuthResponse(UserPrincipal principal) {

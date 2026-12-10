@@ -1,5 +1,6 @@
 package com.linktrack.linktrack.service;
 
+import com.linktrack.linktrack.config.AppProperties;
 import com.linktrack.linktrack.exception.BadRequestException;
 import org.junit.jupiter.api.Test;
 
@@ -8,7 +9,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class UrlValidatorTest {
 
-    private final UrlValidator validator = new UrlValidator();
+    private final UrlValidator validator = new UrlValidator(new AppProperties());
 
     @Test
     void shouldAcceptValidHttpAndHttpsUrls() {
@@ -29,6 +30,8 @@ class UrlValidatorTest {
         assertThatThrownBy(() -> validator.validateAndNormalizeDestination("file:///etc/passwd"))
                 .isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> validator.validateAndNormalizeDestination("https://user:pass@example.com"))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> validator.validateAndNormalizeDestination("http://localhost:8080/abc123"))
                 .isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> validator.validateAndNormalizeDestination("not a url"))
                 .isInstanceOf(BadRequestException.class);

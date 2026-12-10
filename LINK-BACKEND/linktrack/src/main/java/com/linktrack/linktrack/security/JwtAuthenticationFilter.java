@@ -88,6 +88,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String email = jwtService.extractEmail(claims);
             if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
                 UserDetails userDetails = userDetailsService.loadUserByUsername(email);
+                if (userDetails instanceof UserPrincipal principal
+                        && principal.getTokenVersion() != jwtService.extractTokenVersion(claims)) {
+                    request.setAttribute(
+                            JwtAuthenticationEntryPoint.AUTH_ERROR_ATTR,
+                            "Session has been invalidated. Please sign in again."
+                    );
+                    filterChain.doFilter(request, response);
+                    return;
+                }
                 UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                         userDetails,
                         null,

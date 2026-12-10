@@ -1,10 +1,13 @@
 package com.linktrack.linktrack.controller;
 
+import com.linktrack.linktrack.dto.auth.LoginRequest;
 import com.linktrack.linktrack.dto.auth.RegisterRequest;
 import com.linktrack.linktrack.dto.url.CreateUrlRequest;
 import com.linktrack.linktrack.dto.url.UpdateUrlRequest;
 import com.linktrack.linktrack.dto.url.UrlStatusUpdateRequest;
+import com.linktrack.linktrack.entity.Role;
 import com.linktrack.linktrack.entity.Url;
+import com.linktrack.linktrack.entity.User;
 import com.linktrack.linktrack.repository.ClickAnalyticsRepository;
 import com.linktrack.linktrack.repository.UrlRepository;
 import com.linktrack.linktrack.repository.UserRepository;
@@ -16,6 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -57,6 +61,9 @@ class UrlAndAnalyticsIntegrationTest {
 
     @Autowired
     private LinkExpirationScheduler expirationScheduler;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     private String ownerToken;
     private String otherToken;
@@ -118,23 +125,23 @@ class UrlAndAnalyticsIntegrationTest {
 
         // Public redirect tracks click metadata
         mockMvc.perform(get("/my-store")
+                        .with(req -> { req.setRemoteAddr("203.0.113.10"); return req; })
                         .header(HttpHeaders.USER_AGENT, "Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/120.0.0.0 Safari/537.36")
                         .header(HttpHeaders.REFERER, "https://github.com/linktrack")
-                        .header("CF-IPCountry", "IN")
-                        .header("X-Forwarded-For", "203.0.113.10"))
+                        .header("CF-IPCountry", "IN"))
                 .andExpect(status().isFound())
                 .andExpect(header().string(HttpHeaders.LOCATION, "https://example.com/products/electronics/smartphones"));
 
         mockMvc.perform(get("/my-store")
+                        .with(req -> { req.setRemoteAddr("203.0.113.10"); return req; })
                         .header(HttpHeaders.USER_AGENT, "Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/120.0.0.0 Safari/537.36")
                         .header(HttpHeaders.REFERER, "https://github.com/linktrack/docs")
-                        .header("CF-IPCountry", "IN")
-                        .header("X-Forwarded-For", "203.0.113.10"))
+                        .header("CF-IPCountry", "IN"))
                 .andExpect(status().isFound());
 
         mockMvc.perform(get("/my-store")
-                        .header(HttpHeaders.USER_AGENT, "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Mobile/15E148 Safari/604.1")
-                        .header("X-Forwarded-For", "203.0.113.11"))
+                        .with(req -> { req.setRemoteAddr("203.0.113.11"); return req; })
+                        .header(HttpHeaders.USER_AGENT, "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Mobile/15E148 Safari/604.1"))
                 .andExpect(status().isFound());
 
         // Per-URL analytics & privacy check (no raw IP in response)
@@ -239,6 +246,62 @@ class UrlAndAnalyticsIntegrationTest {
         assertThat(deactivated).isEqualTo(1);
 
         mockMvc.perform(get("/" + shortCode))
+                .andExpect(status().isGone());
+    }
+
+    @Test
+    void shouldEnforceAdminTakedownAuthorizationAndDisableAbusiveLink() throws Exception {
+        CreateUrlRequest req = CreateUrlRequest.builder()
+                .originalUrl("https://example.com/suspicious")
+                .customAlias("caseCheck1")
+                .build();
+
+        MvcResult created = mockMvc.perform(post("/api/urls")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long urlId = objectMapper.readTree(created.getResponse().getContentAsString())
+                .path("data").path("id").asLong();
+
+        // Case-distinct alias remains allowed
+        CreateUrlRequest caseVariant = CreateUrlRequest.builder()
+                .originalUrl("https://example.com/other")
+                .customAlias("CaseCheck1")
+                .build();
+        mockMvc.perform(post("/api/urls")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(caseVariant)))
+                .andExpect(status().isCreated());
+
+        // Regular user cannot call admin takedown -> 403
+        mockMvc.perform(patch("/api/admin/urls/" + urlId + "/takedown")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isForbidden());
+
+        // Admin user can take down link -> 200 and link returns 410
+        userRepository.saveAndFlush(User.builder()
+                .name("Admin User")
+                .email("admin@example.com")
+                .password(passwordEncoder.encode("AdminPass123!"))
+                .role(Role.ADMIN)
+                .build());
+
+        MvcResult adminLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest("admin@example.com", "AdminPass123!"))))
+                .andExpect(status().isOk())
+                .andReturn();
+        String adminToken = objectMapper.readTree(adminLogin.getResponse().getContentAsString())
+                .path("data").path("accessToken").asString();
+
+        mockMvc.perform(patch("/api/admin/urls/" + urlId + "/takedown")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/caseCheck1"))
                 .andExpect(status().isGone());
     }
 

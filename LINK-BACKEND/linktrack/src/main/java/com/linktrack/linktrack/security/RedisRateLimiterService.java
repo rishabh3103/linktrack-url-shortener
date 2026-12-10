@@ -35,8 +35,8 @@ public class RedisRateLimiterService implements RateLimiterService {
                 redisTemplate.expire(redisKey, Duration.ofSeconds(windowSeconds));
             }
         } catch (Exception ex) {
-            log.warn("Redis rate limiter error for key={}: {}", redisKey, ex.getMessage());
-            return;
+            log.error("Redis rate limiter error (failing closed) for key={}: {}", redisKey, ex.getMessage());
+            throw new RateLimitExceededException("Rate limit check temporarily unavailable. Please try again.");
         }
 
         if (count != null && count > maxRequests) {

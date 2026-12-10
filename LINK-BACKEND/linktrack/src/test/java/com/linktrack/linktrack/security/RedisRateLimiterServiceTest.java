@@ -41,4 +41,13 @@ class RedisRateLimiterServiceTest {
         assertThatThrownBy(() -> limiter.checkRateLimit("url:create", "user:1", 2, 60))
                 .isInstanceOf(RateLimitExceededException.class);
     }
+
+    @Test
+    void shouldFailClosedWhenRedisErrors() {
+        RedisRateLimiterService limiter = new RedisRateLimiterService(redisTemplate);
+        when(redisTemplate.opsForValue()).thenThrow(new RuntimeException("Redis down"));
+
+        assertThatThrownBy(() -> limiter.checkRateLimit("auth:login", "127.0.0.1", 10, 60))
+                .isInstanceOf(RateLimitExceededException.class);
+    }
 }

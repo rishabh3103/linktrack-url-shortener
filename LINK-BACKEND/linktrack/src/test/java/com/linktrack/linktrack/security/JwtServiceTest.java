@@ -60,14 +60,24 @@ class JwtServiceTest {
         assertThat(jwtService.extractEmail(claims)).isEqualTo("alice@example.com");
         assertThat(jwtService.extractTokenId(claims)).isNotBlank();
         assertThat(jwtService.isCurrentBootInstance(claims)).isTrue();
+        assertThat(jwtService.extractTokenVersion(claims)).isEqualTo(0L);
         assertThat(claims.get("uid", Number.class).longValue()).isEqualTo(42L);
         assertThat(claims.get("role", String.class)).isEqualTo("USER");
 
-        // A freshly initialized JwtService (simulating server restart) rejects tokens from previous boot
+        // A freshly initialized JwtService (simulating server restart in single-instance mode) rejects prior boot tokens
         JwtService restartedService = new JwtService(props);
         restartedService.init();
         Claims parsedAfterRestart = restartedService.parseClaims(token);
         assertThat(restartedService.isCurrentBootInstance(parsedAfterRestart)).isFalse();
+
+        // In Redis multi-instance mode, sibling instances accept tokens from peer instances
+        AppProperties redisProps = new AppProperties();
+        redisProps.getJwt().setSecret(STRONG_BASE64_SECRET);
+        redisProps.getJwt().setExpirationMs(60_000L);
+        redisProps.getRedis().setEnabled(true);
+        JwtService peerNodeService = new JwtService(redisProps);
+        peerNodeService.init();
+        assertThat(peerNodeService.isCurrentBootInstance(parsedAfterRestart)).isTrue();
 
         assertThatThrownBy(() -> jwtService.parseClaims(token + "tamper"))
                 .isInstanceOf(JwtException.class);

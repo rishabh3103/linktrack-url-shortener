@@ -46,8 +46,8 @@ public class RedisTokenRevocationService implements TokenRevocationService {
         try {
             return Boolean.TRUE.equals(redisTemplate.hasKey(KEY_PREFIX + tokenId));
         } catch (Exception ex) {
-            log.warn("Redis token revocation check failed for jti={}: {}", tokenId, ex.getMessage());
-            return false;
+            log.error("Redis token revocation check failed (failing closed) for jti={}: {}", tokenId, ex.getMessage());
+            return true;
         }
     }
 }

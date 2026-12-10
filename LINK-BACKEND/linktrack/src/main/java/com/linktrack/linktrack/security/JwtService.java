@@ -25,6 +25,7 @@ public class JwtService {
 
     private static final int MIN_SECRET_BYTES = 32;
     private static final String CLAIM_BOOT_ID = "bid";
+    private static final String CLAIM_TOKEN_VERSION = "tv";
 
     private final AppProperties appProperties;
     private SecretKey signingKey;
@@ -58,6 +59,7 @@ public class JwtService {
                 .subject(principal.getEmail())
                 .claim("uid", principal.getId())
                 .claim("role", principal.getRole().name())
+                .claim(CLAIM_TOKEN_VERSION, principal.getTokenVersion())
                 .claim(CLAIM_BOOT_ID, bootInstanceId)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
@@ -66,8 +68,16 @@ public class JwtService {
     }
 
     public boolean isCurrentBootInstance(Claims claims) {
+        if (appProperties.getRedis().isEnabled() || !appProperties.getJwt().isInvalidateOnRestart()) {
+            return true;
+        }
         String tokenBootId = claims.get(CLAIM_BOOT_ID, String.class);
         return bootInstanceId != null && bootInstanceId.equals(tokenBootId);
+    }
+
+    public long extractTokenVersion(Claims claims) {
+        Number version = claims.get(CLAIM_TOKEN_VERSION, Number.class);
+        return version != null ? version.longValue() : -1L;
     }
 
     public Instant extractIssuedAt(Claims claims) {

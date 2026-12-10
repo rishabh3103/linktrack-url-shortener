@@ -26,6 +26,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.Locale;
@@ -48,6 +50,7 @@ public class UrlService {
     private final UserRepository userRepository;
     private final ShortCodeGenerator shortCodeGenerator;
     private final UrlValidator urlValidator;
+    private final SafeBrowsingService safeBrowsingService;
     private final ShortUrlCacheService shortUrlCacheService;
     private final AnalyticsService analyticsService;
     private final RateLimiterService rateLimiterService;
@@ -63,6 +66,7 @@ public class UrlService {
         );
 
         String normalizedDestination = urlValidator.validateAndNormalizeDestination(request.getOriginalUrl());
+        safeBrowsingService.verifySafeUrl(normalizedDestination);
         String customAlias = urlValidator.validateCustomAlias(request.getCustomAlias());
 
         User owner = userRepository.getReferenceById(principal.getId());
@@ -90,7 +94,7 @@ public class UrlService {
 
         try {
             Url saved = urlRepository.saveAndFlush(url);
-            cacheIfRedirectable(saved);
+            runAfterCommit(() -> cacheIfRedirectable(saved));
             log.info("Created short URL id={} code={} for user={}", saved.getId(), saved.getShortCode(), principal.getId());
             return toResponse(saved, Instant.now());
         } catch (DataIntegrityViolationException ex) {
@@ -139,7 +143,9 @@ public class UrlService {
         Url url = findOwnedUrl(principal.getId(), id);
 
         if (request.getOriginalUrl() != null && !request.getOriginalUrl().isBlank()) {
-            url.setOriginalUrl(urlValidator.validateAndNormalizeDestination(request.getOriginalUrl()));
+            String validated = urlValidator.validateAndNormalizeDestination(request.getOriginalUrl());
+            safeBrowsingService.verifySafeUrl(validated);
+            url.setOriginalUrl(validated);
         }
         if (request.getTitle() != null) {
             url.setTitle(trimToNull(request.getTitle()));
@@ -157,8 +163,10 @@ public class UrlService {
         }
 
         Url updated = urlRepository.saveAndFlush(url);
-        shortUrlCacheService.evict(updated.getShortCode());
-        cacheIfRedirectable(updated);
+        runAfterCommit(() -> {
+            shortUrlCacheService.evict(updated.getShortCode());
+            cacheIfRedirectable(updated);
+        });
         return toResponse(updated, Instant.now());
     }
 
@@ -167,8 +175,10 @@ public class UrlService {
         Url url = findOwnedUrl(principal.getId(), id);
         url.setActive(active);
         Url updated = urlRepository.saveAndFlush(url);
-        shortUrlCacheService.evict(updated.getShortCode());
-        cacheIfRedirectable(updated);
+        runAfterCommit(() -> {
+            shortUrlCacheService.evict(updated.getShortCode());
+            cacheIfRedirectable(updated);
+        });
         return toResponse(updated, Instant.now());
     }
 
@@ -176,9 +186,22 @@ public class UrlService {
     public void deleteUrl(UserPrincipal principal, Long id) {
         Url url = findOwnedUrl(principal.getId(), id);
         url.softDelete(Instant.now());
-        urlRepository.save(url);
-        shortUrlCacheService.evict(url.getShortCode());
-        log.info("Soft-deleted URL id={} code={} by user={}", url.getId(), url.getShortCode(), principal.getId());
+        urlRepository.saveAndFlush(url);
+        String code = url.getShortCode();
+        runAfterCommit(() -> shortUrlCacheService.evict(code));
+        log.info("Soft-deleted URL id={} code={} by user={}", url.getId(), code, principal.getId());
+    }
+
+    @Transactional
+    public void takedownUrl(Long id) {
+        Url url = urlRepository.findById(id)
+                .filter(existing -> !existing.isDeleted())
+                .orElseThrow(() -> new ResourceNotFoundException("URL not found"));
+        url.softDelete(Instant.now());
+        urlRepository.saveAndFlush(url);
+        String code = url.getShortCode();
+        runAfterCommit(() -> shortUrlCacheService.evict(code));
+        log.warn("Admin takedown applied to URL id={} code={}", url.getId(), code);
     }
 
     /**
@@ -190,6 +213,14 @@ public class UrlService {
         if (shortCode == null || !shortCode.matches("^[a-zA-Z0-9_-]{3,64}$")) {
             throw new ResourceNotFoundException("Short link not found");
         }
+
+        String clientIp = ClientRequestUtils.extractClientIp(request);
+        rateLimiterService.checkRateLimit(
+                "url:redirect",
+                clientIp,
+                appProperties.getRateLimit().getRedirectMaxRequests(),
+                appProperties.getRateLimit().getRedirectWindowSeconds()
+        );
 
         Instant now = Instant.now();
         Optional<ShortUrlCacheService.CachedShortUrl> cachedOpt = shortUrlCacheService.get(shortCode);
@@ -236,12 +267,25 @@ public class UrlService {
 
         analyticsService.recordClick(
                 urlId,
-                ClientRequestUtils.extractClientIp(request),
+                clientIp,
                 request.getHeader(HttpHeaders.USER_AGENT),
                 request.getHeader(HttpHeaders.REFERER),
                 resolveCountryHeader(request)
         );
         return destination;
+    }
+
+    private void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private Url findOwnedUrl(Long userId, Long urlId) {

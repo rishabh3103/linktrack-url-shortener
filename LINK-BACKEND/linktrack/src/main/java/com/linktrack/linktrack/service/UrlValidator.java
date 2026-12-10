@@ -1,6 +1,8 @@
 package com.linktrack.linktrack.service;
 
+import com.linktrack.linktrack.config.AppProperties;
 import com.linktrack.linktrack.exception.BadRequestException;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -9,17 +11,21 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Validates submitted destination URLs and custom aliases to block dangerous schemes and route collisions.
+ * Validates submitted destination URLs and custom aliases to block dangerous schemes,
+ * self-redirect loops, and reserved platform routes.
  */
 @Component
+@RequiredArgsConstructor
 public class UrlValidator {
 
     private static final Set<String> ALLOWED_SCHEMES = Set.of("http", "https");
     private static final Set<String> RESERVED_ALIASES = Set.of(
-            "api", "auth", "login", "register", "logout", "dashboard", "links",
+            "api", "auth", "admin", "login", "register", "logout", "dashboard", "links",
             "analytics", "profile", "settings", "privacy", "terms", "health",
             "error", "favicon.ico", "robots.txt", "assets", "static"
     );
+
+    private final AppProperties appProperties;
 
     public String validateAndNormalizeDestination(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) {
@@ -52,6 +58,9 @@ public class UrlValidator {
         if (uri.getUserInfo() != null) {
             throw new BadRequestException("Destination URL must not contain embedded user credentials");
         }
+        if (pointsToSelfDomain(uri)) {
+            throw new BadRequestException("Destination URL cannot point to the LinkTrack domain itself");
+        }
         return trimmed;
     }
 
@@ -78,6 +87,32 @@ public class UrlValidator {
             throw new BadRequestException("This custom alias is reserved and cannot be used");
         }
         return alias;
+    }
+
+    private boolean pointsToSelfDomain(URI targetUri) {
+        String baseUrl = appProperties.getBaseUrl();
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return false;
+        }
+        try {
+            URI baseUri = new URI(baseUrl.trim());
+            if (baseUri.getHost() == null || targetUri.getHost() == null) {
+                return false;
+            }
+            boolean sameHost = baseUri.getHost().equalsIgnoreCase(targetUri.getHost());
+            int basePort = effectivePort(baseUri);
+            int targetPort = effectivePort(targetUri);
+            return sameHost && basePort == targetPort;
+        } catch (URISyntaxException ex) {
+            return false;
+        }
+    }
+
+    private int effectivePort(URI uri) {
+        if (uri.getPort() != -1) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     private boolean containsControlChars(String value) {

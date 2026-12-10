@@ -22,6 +22,7 @@ public class UserPrincipal implements UserDetails {
     private final String email;
     private final String password;
     private final Role role;
+    private final long tokenVersion;
     private final Instant createdAt;
     private final Collection<? extends GrantedAuthority> authorities;
 
@@ -31,6 +32,7 @@ public class UserPrincipal implements UserDetails {
         this.email = user.getEmail();
         this.password = user.getPassword();
         this.role = user.getRole();
+        this.tokenVersion = user.getTokenVersion();
         this.createdAt = user.getCreatedAt();
         this.authorities = List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
     }
