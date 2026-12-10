@@ -34,8 +34,12 @@ LINK-TRACK/
 
 ## Core Features
 
-- **Authentication & Security:** Registration (with BCrypt timing equalization and generic duplicate handling), login (per-IP and per-email rate limiting), logout (token revocation), password change (rate-limited, increments `tokenVersion` to invalidate all active sessions), BCrypt password hashing (cost 12), stateless JWT authentication, ownership validation, URL scheme & self-domain validation, optional Google Safe Browsing lookup (`GOOGLE_SAFE_BROWSING_API_KEY`), admin takedown endpoint (`PATCH /api/admin/urls/{id}/takedown`), and redirect rate limiting.
-  - *Note on registration anti-enumeration:* Without an email/SMTP verification step, immediate-login registration APIs cannot hide account existence across every edge case. Production deployments requiring strict anti-enumeration should add an SMTP verification flow returning `202 Accepted` for all emails.
+- **Authentication & Security:** Registration (with BCrypt timing equalization and generic error message), login (per-IP and per-email rate limiting), logout (token revocation), password change (rate-limited, increments `tokenVersion` to invalidate all prior sessions while refreshing the current session), BCrypt password hashing (cost 12), stateless JWT authentication, ownership validation, URL scheme & self-domain validation, optional Safe Browsing v4 lookup (`GOOGLE_SAFE_BROWSING_API_KEY`), admin takedown endpoint (`PATCH /api/admin/urls/{id}/takedown`), and redirect rate limiting.
+  - *Security & deployment notes:*
+    - Without an email/SMTP verification step, immediate-login registration APIs still reveal account existence via `201` vs `400`. Production deployments requiring strict anti-enumeration should add an SMTP verification flow returning `202 Accepted` for all emails.
+    - Per-email login rate limiting slows credential stuffing across IPs, with the trade-off that repeated failed attempts targeting an address can temporarily lock that email for 10 minutes.
+    - Behind a reverse proxy (e.g., Nginx), configure `FORWARD_HEADERS_STRATEGY=native` (or `framework`) with trusted proxy settings; otherwise all visitors share the proxy IP for rate limiting.
+    - Google Safe Browsing v4 Lookup API is deprecated and for non-commercial use; use Safe Browsing v5 or Google Cloud Web Risk API for commercial production deployments.
 - **URL Shortening & Lifecycle:** Collision-safe Base62 (`SecureRandom`) code generation, validated custom aliases, activation/deactivation toggles, expiration timestamps, scheduled automatic expiration (`LinkExpirationScheduler`), and soft deletion that preserves historical analytics.
 - **Click Analytics:** Records click timestamp, referrer host, browser, OS, device type, trusted proxy country header (when available, never fabricated), and salted SHA-256 IP hash (approximate unique visitors without storing or exposing raw IPs). Supports `7d`, `30d`, `90d`, and `all` date filters with daily/monthly Recharts visualizations.
 - **QR Code Generation:** Server-side ZXing PNG generation (`GET /api/urls/{id}/qr`) with preview and one-click PNG download.
@@ -87,6 +91,12 @@ export REDIS_PASSWORD="$(openssl rand -base64 24)"
 docker compose up -d redis
 export REDIS_ENABLED=true
 ```
+> **Upgrading an existing MySQL Docker volume:** `MYSQL_ROOT_PASSWORD` applies only when the `mysql_data` volume is first created. If upgrading an existing empty-password volume, set a password manually:
+> ```sql
+> ALTER USER 'root'@'%' IDENTIFIED BY 'your-strong-password';
+> ALTER USER 'root'@'localhost' IDENTIFIED BY 'your-strong-password';
+> FLUSH PRIVILEGES;
+> ```
 
 ### 3. Frontend (`LINK-FRONTEND`)
 ```bash

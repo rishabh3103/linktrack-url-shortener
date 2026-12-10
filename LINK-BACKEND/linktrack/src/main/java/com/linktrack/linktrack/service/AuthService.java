@@ -130,7 +130,7 @@ public class AuthService {
     }
 
     @Transactional
-    public void changePassword(UserPrincipal principal, ChangePasswordRequest request) {
+    public AuthResponse changePassword(UserPrincipal principal, ChangePasswordRequest request) {
         rateLimiterService.checkRateLimit(
                 "auth:change-password",
                 "user:" + principal.getId(),
@@ -150,8 +150,9 @@ public class AuthService {
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setTokenVersion(user.getTokenVersion() + 1);
-        userRepository.save(user);
-        log.info("Password updated and active sessions revoked for user id={}", user.getId());
+        User updated = userRepository.saveAndFlush(user);
+        log.info("Password updated and prior sessions revoked for user id={}", updated.getId());
+        return buildAuthResponse(new UserPrincipal(updated));
     }
 
     private AuthResponse buildAuthResponse(UserPrincipal principal) {

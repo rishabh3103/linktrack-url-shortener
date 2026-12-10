@@ -35,6 +35,10 @@ public class RedisRateLimiterService implements RateLimiterService {
                 redisTemplate.expire(redisKey, Duration.ofSeconds(windowSeconds));
             }
         } catch (Exception ex) {
+            if ("url:redirect".equals(bucket)) {
+                log.warn("Redis rate limiter unavailable for redirect bucket (failing open): {}", ex.getMessage());
+                return;
+            }
             log.error("Redis rate limiter error (failing closed) for key={}: {}", redisKey, ex.getMessage());
             throw new RateLimitExceededException("Rate limit check temporarily unavailable. Please try again.");
         }

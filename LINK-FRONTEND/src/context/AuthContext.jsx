@@ -137,6 +137,16 @@ export function AuthProvider({ children }) {
     return profile;
   }, []);
 
+  const updateSessionToken = useCallback((accessToken, nextUser) => {
+    if (accessToken) {
+      setStoredToken(accessToken);
+      touchActivity();
+    }
+    if (nextUser) {
+      setUser(nextUser);
+    }
+  }, []);
+
   const value = useMemo(() => ({
     user,
     isAuthenticated: Boolean(user),
@@ -145,7 +155,8 @@ export function AuthProvider({ children }) {
     register,
     logout,
     refreshProfile,
-  }), [user, loading, login, register, logout, refreshProfile]);
+    updateSessionToken,
+  }), [user, loading, login, register, logout, refreshProfile, updateSessionToken]);
 
   return (
     <AuthContext.Provider value={value}>

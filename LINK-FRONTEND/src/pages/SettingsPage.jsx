@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Lock, Moon, Sun } from 'lucide-react';
 import { authService } from '../services/authService';
+import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { useToast } from '../hooks/useToast';
 import { extractErrorMessage, extractValidationErrors } from '../utils/formatters';
 
 export function SettingsPage() {
+  const { updateSessionToken } = useAuth();
   const { theme, setTheme } = useTheme();
   const toast = useToast();
   const [currentPassword, setCurrentPassword] = useState('');
@@ -26,8 +28,11 @@ export function SettingsPage() {
 
     setSubmitting(true);
     try {
-      await authService.changePassword({ currentPassword, newPassword });
-      toast.success('Password updated successfully');
+      const authData = await authService.changePassword({ currentPassword, newPassword });
+      if (authData?.accessToken) {
+        updateSessionToken(authData.accessToken, authData.user);
+      }
+      toast.success('Password updated. Other active sessions have been signed out.');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

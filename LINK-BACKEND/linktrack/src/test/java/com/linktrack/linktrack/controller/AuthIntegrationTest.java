@@ -134,18 +134,31 @@ class AuthIntegrationTest {
                 .andExpect(jsonPath("$.data.email").value("jane@example.com"))
                 .andExpect(jsonPath("$.data.name").value("Jane Doe"));
 
-        // Change password invalidates all existing sessions via tokenVersion increment
+        // Change password invalidates all existing sessions via tokenVersion increment and returns fresh token
         ChangePasswordRequest changeReq = new ChangePasswordRequest("StrongPass123!", "NewerStrongPass456!");
-        mockMvc.perform(post("/api/auth/change-password")
+        MvcResult changePwdResult = mockMvc.perform(post("/api/auth/change-password")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(changeReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").isNotEmpty())
+                .andReturn();
+        String refreshedToken = objectMapper.readTree(changePwdResult.getResponse().getContentAsString())
+                .path("data").path("accessToken").asString();
+
+        // Refreshed token for current session stays valid while old/other tokens are rejected
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + refreshedToken))
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/auth/me")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherSessionToken))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.message").value("Session has been invalidated. Please sign in again."));
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isUnauthorized());
 
         // Old password rejected
         mockMvc.perform(post("/api/auth/login")

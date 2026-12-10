@@ -19,6 +19,9 @@ import java.util.Map;
 /**
  * Optional Google Safe Browsing v4 lookup service to block known phishing and malware URLs
  * when {@code GOOGLE_SAFE_BROWSING_API_KEY} is configured.
+ *
+ * <p>Note: Google Safe Browsing v4 Lookup API is intended for non-commercial use and deprecated
+ * in favor of Safe Browsing v5 / Google Cloud Web Risk API for commercial production deployments.
  */
 @Slf4j
 @Service
@@ -63,7 +66,11 @@ public class SafeBrowsingService {
                     .build();
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200 && response.body() != null && !response.body().isBlank()) {
+            if (response.statusCode() != 200) {
+                log.warn("Safe Browsing API returned non-200 status={}", response.statusCode());
+                return;
+            }
+            if (response.body() != null && !response.body().isBlank()) {
                 JsonNode root = objectMapper.readTree(response.body());
                 JsonNode matches = root.path("matches");
                 if (matches.isArray() && !matches.isEmpty()) {
