@@ -44,9 +44,10 @@ LINK-TRACK/
 
 ## Security & Token Storage Trade-offs
 
-LinkTrack uses **Authorization Bearer JWT tokens** stored in `localStorage` on the frontend and verified statelessly on the backend:
-- **Advantages:** Simple cross-origin API integration (`localhost:5173` → `localhost:8080`), no CSRF token synchronization required because browsers do not attach `localStorage` tokens automatically to cross-site requests, and clean support for mobile/API clients.
-- **Trade-offs:** Any JavaScript executing in the origin can read `localStorage`, making strict XSS prevention (React escaping, `http`/`https`-only URL validation, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`) essential. For higher-security deployments, tokens can be moved to `HttpOnly; Secure; SameSite=Lax` cookies alongside CSRF protection.
+LinkTrack uses **Authorization Bearer JWT tokens** stored in browser **`sessionStorage`** (with a 15-minute inactivity timeout and per-boot server instance verification):
+- **Session lifecycle:** Closing the browser tab clears `sessionStorage` automatically, restarting the backend rotates the server boot ID (`bid` claim) to invalidate prior sessions, and inactivity beyond `JWT_IDLE_TIMEOUT_MS` / `VITE_IDLE_TIMEOUT_MINUTES` (15 minutes default) ends the session on both client and server while active page refreshes stay signed in.
+- **Advantages:** Simple cross-origin API integration (`localhost:5173` → `localhost:8080`), no CSRF token synchronization required, and clean support for mobile/API clients.
+- **Trade-offs:** Any JavaScript executing in the origin can read `sessionStorage`, making strict XSS prevention (React escaping, `http`/`https`-only URL validation, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`) essential. For higher-security deployments, tokens can be moved to `HttpOnly; Secure; SameSite=Lax` cookies alongside CSRF protection.
 
 ---
 

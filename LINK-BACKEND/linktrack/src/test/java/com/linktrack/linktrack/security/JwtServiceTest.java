@@ -59,8 +59,15 @@ class JwtServiceTest {
 
         assertThat(jwtService.extractEmail(claims)).isEqualTo("alice@example.com");
         assertThat(jwtService.extractTokenId(claims)).isNotBlank();
+        assertThat(jwtService.isCurrentBootInstance(claims)).isTrue();
         assertThat(claims.get("uid", Number.class).longValue()).isEqualTo(42L);
         assertThat(claims.get("role", String.class)).isEqualTo("USER");
+
+        // A freshly initialized JwtService (simulating server restart) rejects tokens from previous boot
+        JwtService restartedService = new JwtService(props);
+        restartedService.init();
+        Claims parsedAfterRestart = restartedService.parseClaims(token);
+        assertThat(restartedService.isCurrentBootInstance(parsedAfterRestart)).isFalse();
 
         assertThatThrownBy(() -> jwtService.parseClaims(token + "tamper"))
                 .isInstanceOf(JwtException.class);

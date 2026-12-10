@@ -180,4 +180,23 @@ class AuthIntegrationTest {
                 .andExpect(jsonPath("$.validationErrors.email").exists())
                 .andExpect(jsonPath("$.validationErrors.password").exists());
     }
+
+    @Test
+    void shouldRejectTokenFromPreviousServerBootOrIdleSession() throws Exception {
+        String previousBootToken = Jwts.builder()
+                .id(UUID.randomUUID().toString())
+                .subject("oldboot@example.com")
+                .claim("uid", 1L)
+                .claim("role", Role.USER.name())
+                .claim("bid", UUID.randomUUID().toString())
+                .issuedAt(Date.from(Instant.now()))
+                .expiration(Date.from(Instant.now().plusSeconds(3600)))
+                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(appProperties.getJwt().getSecret())))
+                .compact();
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + previousBootToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Session expired because the server restarted"));
+    }
 }

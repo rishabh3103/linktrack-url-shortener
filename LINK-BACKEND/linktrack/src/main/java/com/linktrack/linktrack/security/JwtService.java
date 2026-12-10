@@ -24,9 +24,11 @@ import java.util.UUID;
 public class JwtService {
 
     private static final int MIN_SECRET_BYTES = 32;
+    private static final String CLAIM_BOOT_ID = "bid";
 
     private final AppProperties appProperties;
     private SecretKey signingKey;
+    private String bootInstanceId;
 
     @PostConstruct
     void init() {
@@ -44,6 +46,7 @@ public class JwtService {
             );
         }
         this.signingKey = Keys.hmacShaKeyFor(keyBytes);
+        this.bootInstanceId = UUID.randomUUID().toString();
     }
 
     public String generateToken(UserPrincipal principal) {
@@ -55,10 +58,25 @@ public class JwtService {
                 .subject(principal.getEmail())
                 .claim("uid", principal.getId())
                 .claim("role", principal.getRole().name())
+                .claim(CLAIM_BOOT_ID, bootInstanceId)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
                 .signWith(signingKey)
                 .compact();
+    }
+
+    public boolean isCurrentBootInstance(Claims claims) {
+        String tokenBootId = claims.get(CLAIM_BOOT_ID, String.class);
+        return bootInstanceId != null && bootInstanceId.equals(tokenBootId);
+    }
+
+    public Instant extractIssuedAt(Claims claims) {
+        Date issuedAt = claims.getIssuedAt();
+        return issuedAt != null ? issuedAt.toInstant() : Instant.now();
+    }
+
+    public long getIdleTimeoutMs() {
+        return appProperties.getJwt().getIdleTimeoutMs();
     }
 
     public Claims parseClaims(String token) {

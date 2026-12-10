@@ -34,6 +34,7 @@ public class AppProperties {
     public static class Jwt {
         private String secret = "";
         private long expirationMs = 86_400_000L;
+        private long idleTimeoutMs = 900_000L;
     }
 
     @Getter

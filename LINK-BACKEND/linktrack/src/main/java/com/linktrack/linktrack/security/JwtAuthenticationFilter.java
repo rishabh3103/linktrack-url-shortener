@@ -33,6 +33,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
     private final TokenRevocationService tokenRevocationService;
+    private final SessionActivityService sessionActivityService;
 
     @Override
     protected void doFilterInternal(
@@ -55,9 +56,31 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             Claims claims = jwtService.parseClaims(token);
+            if (!jwtService.isCurrentBootInstance(claims)) {
+                request.setAttribute(
+                        JwtAuthenticationEntryPoint.AUTH_ERROR_ATTR,
+                        "Session expired because the server restarted"
+                );
+                filterChain.doFilter(request, response);
+                return;
+            }
+
             String tokenId = jwtService.extractTokenId(claims);
             if (tokenRevocationService.isTokenRevoked(tokenId)) {
                 request.setAttribute(JwtAuthenticationEntryPoint.AUTH_ERROR_ATTR, "Session token has been logged out");
+                filterChain.doFilter(request, response);
+                return;
+            }
+
+            if (!sessionActivityService.touchIfActive(
+                    tokenId,
+                    jwtService.extractIssuedAt(claims),
+                    jwtService.getIdleTimeoutMs()
+            )) {
+                request.setAttribute(
+                        JwtAuthenticationEntryPoint.AUTH_ERROR_ATTR,
+                        "Session expired due to inactivity"
+                );
                 filterChain.doFilter(request, response);
                 return;
             }

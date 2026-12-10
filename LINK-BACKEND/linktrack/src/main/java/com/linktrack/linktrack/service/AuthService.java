@@ -14,6 +14,7 @@ import com.linktrack.linktrack.exception.ResourceNotFoundException;
 import com.linktrack.linktrack.repository.UserRepository;
 import com.linktrack.linktrack.security.JwtService;
 import com.linktrack.linktrack.security.RateLimiterService;
+import com.linktrack.linktrack.security.SessionActivityService;
 import com.linktrack.linktrack.security.TokenRevocationService;
 import com.linktrack.linktrack.security.UserPrincipal;
 import io.jsonwebtoken.Claims;
@@ -42,6 +43,7 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
     private final TokenRevocationService tokenRevocationService;
+    private final SessionActivityService sessionActivityService;
     private final RateLimiterService rateLimiterService;
     private final AppProperties appProperties;
 
@@ -108,10 +110,12 @@ public class AuthService {
         }
         try {
             Claims claims = jwtService.parseClaims(token);
+            String tokenId = jwtService.extractTokenId(claims);
             tokenRevocationService.revokeToken(
-                    jwtService.extractTokenId(claims),
+                    tokenId,
                     jwtService.extractExpiration(claims)
             );
+            sessionActivityService.invalidateSession(tokenId);
         } catch (JwtException | IllegalArgumentException ignored) {
             // Already expired or invalid tokens require no revocation entry.
         }
@@ -136,6 +140,11 @@ public class AuthService {
 
     private AuthResponse buildAuthResponse(UserPrincipal principal) {
         String token = jwtService.generateToken(principal);
+        Claims claims = jwtService.parseClaims(token);
+        sessionActivityService.recordSession(
+                jwtService.extractTokenId(claims),
+                jwtService.getIdleTimeoutMs()
+        );
         UserProfileResponse profile = UserProfileResponse.builder()
                 .id(principal.getId())
                 .name(principal.getName())

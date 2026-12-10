@@ -2,6 +2,7 @@ package com.linktrack.linktrack.exception;
 
 import com.linktrack.linktrack.security.CustomUserDetailsService;
 import com.linktrack.linktrack.security.JwtService;
+import com.linktrack.linktrack.security.SessionActivityService;
 import com.linktrack.linktrack.security.TokenRevocationService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -43,6 +44,9 @@ class GlobalExceptionHandlerTest {
 
     @MockitoBean
     private TokenRevocationService tokenRevocationService;
+
+    @MockitoBean
+    private SessionActivityService sessionActivityService;
 
     @RestController
     @RequestMapping("/test-errors")
